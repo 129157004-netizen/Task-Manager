@@ -1,5 +1,4 @@
-const API_URL = "http://localhost:5000/api";
-
+const API_URL = "https://task-manager-fw6n.onrender.com/api";
 let tasks = [];
 
 
