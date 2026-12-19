@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskFlow</title>
+    <link rel="stylesheet" href="./style.css">
+    <style>
+
+        #splashScreen {
+    position: fixed;
+    inset: 0;
+    background: white;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    transition: opacity 0.5s ease;
+}
+
+#splashScreen img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+#splashScreen.hide {
+    opacity: 0;
+    pointer-events: none;
+}
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+        }
+
+        body {
+            background: #0d0929;
+            color: white;
+            min-height: 100vh;
+        }
+
+        .container {
+            width: 100%;
+            min-height: 100vh;
+        }
+
+        header {
+            padding: 45px 7%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #302568;
+        }
+
+        .logo {
+            font-size: 38px;
+            font-weight: bold;
+            color: white;
+        }
+
+        .tagline {
+            margin-top: 8px;
+            color: #aaa3d5;
+            font-size: 16px;
+        }
+
+        .top-stars {
+            border: 1px solid #7651d8;
+            border-radius: 50px;
+            padding: 20px 35px;
+            display: flex;
+            align-items: center;
+            gap: 18px;
+            background: #1a153f;
+            font-size: 26px;
+            font-weight: bold;
+        }
+
+        .top-stars .star {
+            color: #ffc42e;
+            font-size: 42px;
+        }
+
+        .dashboard {
+            padding: 45px 7%;
+            display: grid;
+            grid-template-columns: 1.1fr 0.9fr;
+            gap: 30px;
+        }
+
+        .card {
+            background: #151137;
+            border: 1px solid #382b75;
+            border-radius: 28px;
+            padding: 30px;
+        }
+
+        .card-title {
+            font-size: 32px;
+            font-weight: bold;
+            margin-bottom: 28px;
+            display: flex;
+            align-items: center;
+            gap: 18px;
+        }
+
+        .title-icon {
+            color: #9b6cff;
+            font-size: 40px;
+        }
+
+        .task-input-area {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 25px;
+        }
+
+        .task-input {
+            flex: 1;
+            background: #0f0b2d;
+            border: 1px solid #4a3a91;
+            color: white;
+            padding: 17px;
+            border-radius: 12px;
+            outline: none;
+            font-size: 16px;
+        }
+
+        .task-input:focus {
+            border-color: #9b6cff;
+        }
+
+        .add-btn {
+            background: #7651d8;
+            color: white;
+            border: none;
+            border-radius: 12px;
+            padding: 0 25px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+        }
+
+        .add-btn:hover {
+            background: #8d6ae8;
+        }
+
+        .task-list {
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .task-item {
+            background: #1b1642;
+            border: 1px solid #3d3177;
+            border-radius: 15px;
+            padding: 17px;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .task-checkbox {
+            width: 21px;
+            height: 21px;
+            cursor: pointer;
+            accent-color: #8d68e8;
+            border: none;
+            background: transparent;
+            color: white;
+            font-size: 20px;
+            font-weight: bold;
+            padding: 0;
+        }
+
+        .task-text {
+            flex: 1;
+            font-size: 17px;
+            color: white;
+            word-break: break-word;
+        }
+
+        .task-text.completed {
+            text-decoration: line-through;
+            color: #777197;
+        }
+
+        .task-buttons {
+            display: flex;
+            gap: 8px;
+        }
+
+        .edit-btn,
+        .delete-btn {
+            border: none;
+            padding: 8px 12px;
+            border-radius: 8px;
+            cursor: pointer;
+            color: white;
+        }
+
+        .edit-btn {
+            background: #51419b;
+        }
+
+        .delete-btn {
+            background: #8f365d;
+        }
+
+        .empty-message {
+            text-align: center;
+            color: #817ba4;
+            padding: 35px 10px;
+        }
+
+        .productivity-card {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .stats-container {
+            display: flex;
+            flex-direction: column;
+            gap: 28px;
+        }
+
+        .stat-box {
+            border: 1px solid #3d3177;
+            background: #17123b;
+            border-radius: 24px;
+            padding: 30px;
+            display: flex;
+            align-items: center;
+            gap: 28px;
+            min-height: 190px;
+        }
+
+        .stat-icon {
+            width: 102px;
+            height: 102px;
+            border-radius: 50%;
+            background: #58409d;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 48px;
+            flex-shrink: 0;
+        }
+
+        .stat-content {
+            flex: 1;
+        }
+
+        .stat-label {
+            color: #c3b8f1;
+            font-size: 25px;
+            margin-bottom: 12px;
+        }
+
+        .stat-number {
+            font-size: 46px;
+            font-weight: bold;
+            color: white;
+        }
+
+        .stat-star {
+            color: #ffc42e;
+            font-size: 48px;
+        }
+
+        @media (max-width: 900px) {
+            header {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 30px;
+            }
+
+            .top-stars {
+                align-self: stretch;
+                justify-content: center;
+            }
+
+            .dashboard {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        @media (max-width: 600px) {
+            header {
+                padding: 30px 5%;
+            }
+
+            .dashboard {
+                padding: 30px 5%;
+            }
+
+            .logo {
+                font-size: 32px;
+            }
+
+            .top-stars {
+                font-size: 20px;
+                padding: 16px 22px;
+            }
+
+            .top-stars .star {
+                font-size: 34px;
+            }
+
+            .card {
+                padding: 22px;
+            }
+
+            .card-title {
+                font-size: 27px;
+            }
+
+            .stat-box {
+                padding: 22px;
+                gap: 18px;
+            }
+
+            .stat-icon {
+                width: 75px;
+                height: 75px;
+                font-size: 35px;
+            }
+
+            .stat-label {
+                font-size: 20px;
+            }
+
+            .stat-number {
+                font-size: 36px;
+            }
+
+            .stat-star {
+                font-size: 38px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+<div id="splashScreen">
+    <img src="./taskflow-splash.png" alt="TaskFlow">
+</div>
+    <div class="container">
+
+        <header>
+
+            <div>
+                <div class="logo">TaskFlow</div>
+
+                <div class="tagline">
+                    Organize your tasks. Build your productivity.
+                </div>
+                <div id="currentDate"></div>
+            </div>
+
+            <div class="top-stars">
+
+                <span class="star">★</span>
+
+                <span>
+                    Total Stars:
+                    <span id="totalStars">0</span>
+                </span>
+
+            </div>
+
+        </header>
+
+        <main class="dashboard">
+
+            <section class="card">
+
+                <div class="card-title">
+
+                    <span class="title-icon">✓</span>
+
+                    <span>My Tasks</span>
+
+                </div>
+
+                <h2>My Tasks</h2>
+
+
+                <div class="task-input-area">
+
+                    <input
+                        type="text"
+                        id="taskInput"
+                        class="task-input"
+                        placeholder="Enter a new task..."
+                    >
+
+                    <button
+                    type="button"
+
+                        class="add-btn"
+                        onclick="addTask()"
+                    >
+                        Add Task
+                    </button>
+
+                </div>
+
+                <div
+                    id="taskList"
+                    class="task-list"
+                ></div>
+
+            </section>
+
+            <section class="card productivity-card">
+
+                <div class="card-title">
+
+                    <span class="title-icon">▥</span>
+
+                    <span>Productivity</span>
+
+                </div>
+
+                <div class="stats-container">
+
+                    <div class="stat-box">
+
+                        <div class="stat-icon">
+                            ★
+                        </div>
+
+                        <div class="stat-content">
+
+                            <div class="stat-label">
+                                No. of Stars
+                            </div>
+
+                            <div
+                                class="stat-number"
+                                id="sideTotalStars"
+                            >
+                                0
+                            </div>
+
+                        </div>
+
+                        <div class="stat-star">
+                            ★
+                        </div>
+
+                    </div>
+
+                    <div class="stat-box">
+
+                        <div class="stat-icon">
+                            📅
+                        </div>
+
+                        <div class="stat-content">
+
+                            <div class="stat-label">
+                                This Week
+                            </div>
+
+                            <div
+                                class="stat-number"
+                                id="weekStars"
+                            >
+                                0
+                            </div>
+
+                        </div>
+
+                        <div class="stat-star">
+                            ★
+                        </div>
+
+                    </div>
+
+                    <div class="stat-box">
+
+                        <div class="stat-icon">
+                            📆
+                        </div>
+
+                        <div class="stat-content">
+
+                            <div class="stat-label">
+                                This Month
+                            </div>
+
+                            <div
+                                class="stat-number"
+                                id="monthStars"
+                            >
+                                0
+                            </div>
+
+                        </div>
+
+                        <div class="stat-star">
+                            ★
+                        </div>
+
+                    </div>
+
+                </div>
+
+            </section>
+
+        </main>
+
+    </div>
+
+    <script src="script.js"></script>
+    <script>
+    setTimeout(function() {
+        document
+            .getElementById("splashScreen")
+            .classList.add("hide");
+
+        setTimeout(function() {
+            document
+                .getElementById("splashScreen")
+                .remove();
+        }, 500);
+
+    }, 2000);
+</script>
+
+
+</body>
+</html>
