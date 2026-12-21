@@ -1,595 +1,462 @@
+require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
-const { DatabaseSync } = require("node:sqlite");
+const { Pool } = require("pg");
 
 const app = express();
 const PORT = process.env.PORT || 5000;
+
 app.use(cors());
 app.use(express.json());
 
-const db = new DatabaseSync("taskflow.db");
+if (!process.env.DATABASE_URL) {
+    throw new Error("DATABASE_URL is not configured");
+}
 
-db.exec(`
-    CREATE TABLE IF NOT EXISTS tasks (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        text TEXT NOT NULL,
-        completed INTEGER DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS completion_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        task_id INTEGER NOT NULL,
-        date TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS settings (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-    );
-`);
+const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: {
+        rejectUnauthorized: false
+    }
+});
 
 function getDateKey(date = new Date()) {
-
-    const year = date.getFullYear();
-
-    const month =
-        String(date.getMonth() + 1).padStart(2, "0");
-
-    const day =
-        String(date.getDate()).padStart(2, "0");
-
-    return `${year}-${month}-${day}`;
+    return new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit"
+    }).format(date);
 }
 
 function parseDate(dateKey) {
-    return new Date(dateKey + "T00:00:00");
+    return new Date(dateKey + "T00:00:00Z");
 }
 
 function addDays(date, days) {
-
     const result = new Date(date);
-
-    result.setDate(
-        result.getDate() + days
-    );
-
+    result.setUTCDate(result.getUTCDate() + days);
     return result;
 }
 
 function addMonthsClamped(date, months) {
+    const day = date.getUTCDate();
 
-    const day = date.getDate();
-
-    const result = new Date(
-        date.getFullYear(),
-        date.getMonth() + months,
+    const result = new Date(Date.UTC(
+        date.getUTCFullYear(),
+        date.getUTCMonth() + months,
         1
-    );
+    ));
 
-    const lastDay =
-        new Date(
-            result.getFullYear(),
-            result.getMonth() + 1,
-            0
-        ).getDate();
+    const lastDay = new Date(Date.UTC(
+        result.getUTCFullYear(),
+        result.getUTCMonth() + 1,
+        0
+    )).getUTCDate();
 
-    result.setDate(
-        Math.min(day, lastDay)
-    );
-
-    result.setHours(0, 0, 0, 0);
-
+    result.setUTCDate(Math.min(day, lastDay));
     return result;
 }
 
-function getAppStartDate() {
+async function getAppStartDate() {
+    const result = await pool.query(
+        "SELECT value FROM settings WHERE key = $1",
+        ["appStartDate"]
+    );
 
-    const result =
-        db.prepare(
-            "SELECT value FROM settings WHERE key = ?"
-        ).get("appStartDate");
-
-    if (result) {
-        return result.value;
+    if (result.rows.length > 0) {
+        return result.rows[0].value;
     }
 
-    const today =
-        getDateKey();
+    const today = getDateKey();
 
-    db.prepare(
-        "INSERT INTO settings (key, value) VALUES (?, ?)"
-    ).run("appStartDate", today);
+    await pool.query(
+        `INSERT INTO settings (key, value)
+         VALUES ($1, $2)
+         ON CONFLICT (key) DO NOTHING`,
+        ["appStartDate", today]
+    );
 
-    return today;
+    const saved = await pool.query(
+        "SELECT value FROM settings WHERE key = $1",
+        ["appStartDate"]
+    );
+
+    return saved.rows[0].value;
 }
 
-function checkNewDay() {
+async function checkNewDay() {
+    const today = getDateKey();
 
-    const today =
-        getDateKey();
+    const result = await pool.query(
+        "SELECT value FROM settings WHERE key = $1",
+        ["lastTaskDate"]
+    );
 
-    const result =
-        db.prepare(
-            "SELECT value FROM settings WHERE key = ?"
-        ).get("lastTaskDate");
-
-    if (!result) {
-
-        db.prepare(
-            "INSERT INTO settings (key, value) VALUES (?, ?)"
-        ).run("lastTaskDate", today);
-
+    if (result.rows.length === 0) {
+        await pool.query(
+            `INSERT INTO settings (key, value)
+             VALUES ($1, $2)
+             ON CONFLICT (key) DO NOTHING`,
+            ["lastTaskDate", today]
+        );
         return;
     }
 
-    if (result.value !== today) {
+    if (result.rows[0].value !== today) {
+        await pool.query(
+            "UPDATE tasks SET completed = FALSE"
+        );
 
-        db.prepare(
-            "UPDATE tasks SET completed = 0"
-        ).run();
-
-        db.prepare(
-            "UPDATE settings SET value = ? WHERE key = ?"
-        ).run(
-            today,
-            "lastTaskDate"
+        await pool.query(
+            "UPDATE settings SET value = $1 WHERE key = $2",
+            [today, "lastTaskDate"]
         );
     }
 }
 
-function getCurrentWeekStart(today) {
+function getCurrentWeekStart(today, appStartDate) {
+    const startDate = parseDate(appStartDate);
+    const currentDate = parseDate(getDateKey(today));
 
-    const startDate =
-        parseDate(
-            getAppStartDate()
-        );
-
-    const currentDate =
-        parseDate(
-            getDateKey(today)
-        );
-
-    const difference =
-        Math.floor(
-            (currentDate - startDate) /
-            (1000 * 60 * 60 * 24)
-        );
-
-    const periodNumber =
-        Math.floor(
-            difference / 7
-        );
-
-    return addDays(
-        startDate,
-        periodNumber * 7
+    const difference = Math.floor(
+        (currentDate - startDate) / 86400000
     );
+
+    const periodNumber = Math.floor(difference / 7);
+
+    return addDays(startDate, periodNumber * 7);
 }
 
-function getCurrentMonthStart(today) {
-
-    const startDate =
-        parseDate(
-            getAppStartDate()
-        );
-
-    const currentDate =
-        parseDate(
-            getDateKey(today)
-        );
+function getCurrentMonthStart(today, appStartDate) {
+    const startDate = parseDate(appStartDate);
+    const currentDate = parseDate(getDateKey(today));
 
     let monthDifference =
-        (currentDate.getFullYear() -
-            startDate.getFullYear()) * 12 +
-        (
-            currentDate.getMonth() -
-            startDate.getMonth()
-        );
+        (currentDate.getUTCFullYear() - startDate.getUTCFullYear()) * 12 +
+        currentDate.getUTCMonth() - startDate.getUTCMonth();
 
-    let periodStart =
-        addMonthsClamped(
+    let periodStart = addMonthsClamped(
+        startDate,
+        monthDifference
+    );
+
+    if (periodStart > currentDate) {
+        monthDifference--;
+        periodStart = addMonthsClamped(
             startDate,
             monthDifference
         );
-
-    if (periodStart > currentDate) {
-
-        monthDifference--;
-
-        periodStart =
-            addMonthsClamped(
-                startDate,
-                monthDifference
-            );
     }
 
     return periodStart;
 }
 
+function sendError(res, message, error) {
+    console.error(message, error);
+    res.status(500).json({ message });
+}
 
 app.get("/", (req, res) => {
-
-    res.send(
-        "TaskFlow Backend is running"
-    );
+    res.send("TaskFlow Backend is running");
 });
 
-
-app.get("/api/tasks", (req, res) => {
-
+app.get("/api/tasks", async (req, res) => {
     try {
+        await checkNewDay();
 
-        checkNewDay();
-
-        const tasks =
-            db.prepare(
-                "SELECT * FROM tasks ORDER BY id"
-            ).all();
-
-        res.json(
-            tasks.map(task => ({
-                id: task.id,
-                text: task.text,
-                completed:
-                    Boolean(task.completed)
-            }))
+        const result = await pool.query(
+            "SELECT id, text, completed FROM tasks ORDER BY id"
         );
 
-    } catch (error) {
-
-        res.status(500).json({
-            message: "Failed to get tasks"
-        });
-    }
-});
-
-
-app.post("/api/tasks", (req, res) => {
-
-    try {
-
-        const text =
-            String(
-                req.body.text || ""
-            ).trim();
-
-        if (!text) {
-
-            return res.status(400).json({
-                message: "Task text is required"
-            });
-        }
-
-        const result =
-            db.prepare(
-                "INSERT INTO tasks (text, completed) VALUES (?, 0)"
-            ).run(text);
-
-        const task =
-            db.prepare(
-                "SELECT * FROM tasks WHERE id = ?"
-            ).get(
-                Number(result.lastInsertRowid)
-            );
-
-        res.status(201).json({
+        res.json(result.rows.map(task => ({
             id: task.id,
             text: task.text,
-            completed:
-                Boolean(task.completed)
-        });
-
+            completed: task.completed
+        })));
     } catch (error) {
-
-        res.status(500).json({
-            message: "Failed to add task"
-        });
+        sendError(res, "Failed to get tasks", error);
     }
 });
 
-
-app.put("/api/tasks/:id", (req, res) => {
-
+app.post("/api/tasks", async (req, res) => {
     try {
-
-        const id =
-            Number(req.params.id);
-
-        const text =
-            String(
-                req.body.text || ""
-            ).trim();
+        const text = String(req.body.text || "").trim();
 
         if (!text) {
-
             return res.status(400).json({
                 message: "Task text is required"
             });
         }
 
-        const task =
-            db.prepare(
-                "SELECT * FROM tasks WHERE id = ?"
-            ).get(id);
-
-        if (!task) {
-
-            return res.status(404).json({
-                message: "Task not found"
-            });
-        }
-
-        db.prepare(
-            "UPDATE tasks SET text = ? WHERE id = ?"
-        ).run(
-            text,
-            id
+        const result = await pool.query(
+            `INSERT INTO tasks (text, completed)
+             VALUES ($1, FALSE)
+             RETURNING id, text, completed`,
+            [text]
         );
 
-        const updatedTask =
-            db.prepare(
-                "SELECT * FROM tasks WHERE id = ?"
-            ).get(id);
-
-        res.json({
-            id: updatedTask.id,
-            text: updatedTask.text,
-            completed:
-                Boolean(updatedTask.completed)
-        });
-
+        res.status(201).json(result.rows[0]);
     } catch (error) {
-
-        res.status(500).json({
-            message: "Failed to edit task"
-        });
+        sendError(res, "Failed to add task", error);
     }
 });
 
-
-app.delete("/api/tasks/:id", (req, res) => {
-
+app.put("/api/tasks/:id", async (req, res) => {
     try {
+        const id = Number(req.params.id);
+        const text = String(req.body.text || "").trim();
 
-        const id =
-            Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                message: "Invalid task ID"
+            });
+        }
 
-        const task =
-            db.prepare(
-                "SELECT * FROM tasks WHERE id = ?"
-            ).get(id);
+        if (!text) {
+            return res.status(400).json({
+                message: "Task text is required"
+            });
+        }
 
-        if (!task) {
+        const result = await pool.query(
+            `UPDATE tasks
+             SET text = $1
+             WHERE id = $2
+             RETURNING id, text, completed`,
+            [text, id]
+        );
 
+        if (result.rows.length === 0) {
             return res.status(404).json({
                 message: "Task not found"
             });
         }
 
-        db.prepare(
-            "DELETE FROM completion_history WHERE task_id = ?"
-        ).run(id);
-
-        db.prepare(
-            "DELETE FROM tasks WHERE id = ?"
-        ).run(id);
-
-        res.json({
-            message: "Task deleted"
-        });
-
+        res.json(result.rows[0]);
     } catch (error) {
-
-        res.status(500).json({
-            message: "Failed to delete task"
-        });
+        sendError(res, "Failed to edit task", error);
     }
 });
 
-
-app.put("/api/tasks/:id/toggle", (req, res) => {
+app.delete("/api/tasks/:id", async (req, res) => {
+    const client = await pool.connect();
 
     try {
+        const id = Number(req.params.id);
 
-        checkNewDay();
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                message: "Invalid task ID"
+            });
+        }
 
-        const id =
-            Number(req.params.id);
+        await client.query("BEGIN");
 
-        const task =
-            db.prepare(
-                "SELECT * FROM tasks WHERE id = ?"
-            ).get(id);
+        const task = await client.query(
+            "SELECT id FROM tasks WHERE id = $1",
+            [id]
+        );
 
-        if (!task) {
-
+        if (task.rows.length === 0) {
+            await client.query("ROLLBACK");
             return res.status(404).json({
                 message: "Task not found"
             });
         }
 
-        const today =
-            getDateKey();
+        await client.query(
+            "DELETE FROM completion_history WHERE task_id = $1",
+            [id]
+        );
 
-        if (task.completed === 0) {
+        await client.query(
+            "DELETE FROM tasks WHERE id = $1",
+            [id]
+        );
 
-            db.prepare(
-                "UPDATE tasks SET completed = 1 WHERE id = ?"
-            ).run(id);
+        await client.query("COMMIT");
 
-            db.prepare(
-                "INSERT INTO completion_history (task_id, date) VALUES (?, ?)"
-            ).run(
-                id,
-                today
+        res.json({ message: "Task deleted" });
+    } catch (error) {
+        await client.query("ROLLBACK");
+        sendError(res, "Failed to delete task", error);
+    } finally {
+        client.release();
+    }
+});
+
+app.put("/api/tasks/:id/toggle", async (req, res) => {
+    const client = await pool.connect();
+
+    try {
+        await checkNewDay();
+
+        const id = Number(req.params.id);
+
+        if (!Number.isInteger(id) || id <= 0) {
+            return res.status(400).json({
+                message: "Invalid task ID"
+            });
+        }
+
+        await client.query("BEGIN");
+
+        const result = await client.query(
+            `SELECT id, text, completed
+             FROM tasks
+             WHERE id = $1
+             FOR UPDATE`,
+            [id]
+        );
+
+        if (result.rows.length === 0) {
+            await client.query("ROLLBACK");
+            return res.status(404).json({
+                message: "Task not found"
+            });
+        }
+
+        const task = result.rows[0];
+        const today = getDateKey();
+
+        if (!task.completed) {
+            await client.query(
+                "UPDATE tasks SET completed = TRUE WHERE id = $1",
+                [id]
             );
 
+            await client.query(
+                `INSERT INTO completion_history (task_id, date)
+                 VALUES ($1, $2)`,
+                [id, today]
+            );
         } else {
+            await client.query(
+                "UPDATE tasks SET completed = FALSE WHERE id = $1",
+                [id]
+            );
 
-            db.prepare(
-                "UPDATE tasks SET completed = 0 WHERE id = ?"
-            ).run(id);
-
-            db.prepare(
-                "DELETE FROM completion_history WHERE task_id = ? AND date = ?"
-            ).run(
-                id,
-                today
+            await client.query(
+                `DELETE FROM completion_history
+                 WHERE task_id = $1 AND date = $2`,
+                [id, today]
             );
         }
 
-        const updatedTask =
-            db.prepare(
-                "SELECT * FROM tasks WHERE id = ?"
-            ).get(id);
+        const updated = await client.query(
+            `SELECT id, text, completed
+             FROM tasks
+             WHERE id = $1`,
+            [id]
+        );
 
-        res.json({
-            id: updatedTask.id,
-            text: updatedTask.text,
-            completed:
-                Boolean(updatedTask.completed)
-        });
+        await client.query("COMMIT");
 
+        res.json(updated.rows[0]);
     } catch (error) {
-
-        res.status(500).json({
-            message: "Failed to toggle task"
-        });
+        await client.query("ROLLBACK");
+        sendError(res, "Failed to toggle task", error);
+    } finally {
+        client.release();
     }
 });
 
-
-app.get("/api/stats", (req, res) => {
-
+app.get("/api/stats", async (req, res) => {
     try {
+        await checkNewDay();
 
-        checkNewDay();
+        const today = new Date();
+        const todayKey = getDateKey(today);
+        const appStartDate = await getAppStartDate();
 
-        const today =
-            new Date();
-
-        const todayKey =
-            getDateKey(today);
-
-        const startOfWeek =
-            getCurrentWeekStart(today);
-
-        const endOfWeek =
-            addDays(
-                startOfWeek,
-                6
-            );
-
-        endOfWeek.setHours(
-            23,
-            59,
-            59,
-            999
+        const startOfWeek = getCurrentWeekStart(
+            today,
+            appStartDate
         );
 
-        const startOfMonth =
-            getCurrentMonthStart(today);
+        const endOfWeek = addDays(startOfWeek, 6);
 
-        const endOfMonth =
-            new Date(
-                addMonthsClamped(
-                    startOfMonth,
-                    1
-                )
-            );
-
-        endOfMonth.setDate(
-            endOfMonth.getDate() - 1
+        const startOfMonth = getCurrentMonthStart(
+            today,
+            appStartDate
         );
 
-        endOfMonth.setHours(
-            23,
-            59,
-            59,
-            999
+        const endOfMonth = addDays(
+            addMonthsClamped(startOfMonth, 1),
+            -1
         );
 
-
-        const totalResult =
-            db.prepare(
-                "SELECT COUNT(*) AS count FROM completion_history"
-            ).get();
-
-        const todayResult =
-            db.prepare(
-                "SELECT COUNT(*) AS count FROM completion_history WHERE date = ?"
-            ).get(
-                todayKey
-            );
-
-        const weekDates =
-            db.prepare(
-                "SELECT date FROM completion_history"
-            ).all();
-
-        let weekStars = 0;
-        let monthStars = 0;
-
-        weekDates.forEach(
-            function(row) {
-
-                const completedDate =
-                    parseDate(row.date);
-
-                if (
-                    completedDate >= startOfWeek &&
-                    completedDate <= endOfWeek
-                ) {
-                    weekStars++;
-                }
-
-                if (
-                    completedDate >= startOfMonth &&
-                    completedDate <= endOfMonth
-                ) {
-                    monthStars++;
-                }
-
-            }
+        const totalResult = await pool.query(
+            "SELECT COUNT(*) FROM completion_history"
         );
 
+        const todayResult = await pool.query(
+            "SELECT COUNT(*) FROM completion_history WHERE date = $1",
+            [todayKey]
+        );
+
+        const weekResult = await pool.query(
+            `SELECT COUNT(*) FROM completion_history
+             WHERE date BETWEEN $1 AND $2`,
+            [
+                getDateKey(startOfWeek),
+                getDateKey(endOfWeek)
+            ]
+        );
+
+        const monthResult = await pool.query(
+            `SELECT COUNT(*) FROM completion_history
+             WHERE date BETWEEN $1 AND $2`,
+            [
+                getDateKey(startOfMonth),
+                getDateKey(endOfMonth)
+            ]
+        );
 
         res.json({
-
-            totalStars:
-                totalResult.count,
-
-            todayStars:
-                todayResult.count,
-
-            weekStars:
-                weekStars,
-
-            monthStars:
-                monthStars,
-
-            appStartDate:
-                getAppStartDate()
+            totalStars: Number(totalResult.rows[0].count),
+            todayStars: Number(todayResult.rows[0].count),
+            weekStars: Number(weekResult.rows[0].count),
+            monthStars: Number(monthResult.rows[0].count),
+            appStartDate
         });
-
     } catch (error) {
-
-        res.status(500).json({
-            message: "Failed to get statistics"
-        });
+        sendError(res, "Failed to get statistics", error);
     }
 });
 
+async function startServer() {
+    try {
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS tasks (
+                id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                text TEXT NOT NULL,
+                completed BOOLEAN DEFAULT FALSE
+            );
 
-getAppStartDate();
+            CREATE TABLE IF NOT EXISTS completion_history (
+                id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+                task_id INTEGER NOT NULL,
+                date DATE NOT NULL
+            );
 
-checkNewDay();
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+        `);
 
+        await getAppStartDate();
+        await checkNewDay();
 
-app.listen(PORT, () => {
+        app.listen(PORT, () => {
+            console.log(`TaskFlow Backend is running on port ${PORT}`);
+        });
+    } catch (error) {
+        console.error("Failed to start TaskFlow:", error);
+        process.exit(1);
+    }
+}
 
-    console.log(
-        `Server running on http://localhost:${PORT}`
-    );
-
-});
+startServer();
